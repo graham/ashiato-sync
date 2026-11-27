@@ -143,6 +143,69 @@ void ClientPredictionRuntime::queue_rollback(ReplicationClient& client, EntitySt
     refresh_pending_rollback_frame(client);
 }
 
+bool ClientPredictionRuntime::unverified_authoritative_frame(
+    std::uint32_t entity_index,
+    SyncFrame frame,
+    SyncFrame newest_record_frame) const noexcept {
+    return has_predicted_frame_ &&
+        frame <= last_predicted_frame_ &&
+        frame > newest_record_frame &&
+        !predicted_frames_.empty(entity_index) &&
+        !predicted_frames_.contains(entity_index, frame);
+}
+
+void ClientPredictionRuntime::queue_unverified_rollback(ReplicationClient& client, EntityState& state, SyncFrame frame) {
+    ++unverified_rollback_count_;
+    // THE RECORD IS LAID OVER THE ENTITY AT ITS OWN FRAME IN THE REPLAY, not only restored when the replay begins there:
+    // a rollback begins at the earliest frame queued by any entity, and a replay that began earlier restored this entity
+    // from its own stale predicted frame and carried the stale value past the record (measured: the seat change reached
+    // the pilot 1,733 ms late with only the rollback queued).
+    if (!state.prediction.unverified_pending || frame > state.prediction.unverified_frame) {
+        state.prediction.unverified_frame = frame;
+    }
+    state.prediction.unverified_pending = true;
+    if (!has_unverified_record_ || frame > newest_unverified_frame_) {
+        newest_unverified_frame_ = frame;
+    }
+    has_unverified_record_ = true;
+    queue_rollback(client, state, frame);
+}
+
+bool ClientPredictionRuntime::apply_unverified_records(
+    ReplicationClient& client,
+    ashiato::Registry& registry,
+    const SyncSettings& settings,
+    SyncFrame frame) {
+    for (std::uint32_t entity_index : client.entity_store_->active_entity_indices()) {
+        if (entity_index >= client.entity_store_->entity_count()) {
+            continue;
+        }
+        EntityState& state = client.entity_store_->state_unchecked(entity_index);
+        if (!state.prediction.unverified_pending || state.prediction.unverified_frame != frame ||
+            state.mode.current != ReplicationClientMode::Predict) {
+            continue;
+        }
+        state.prediction.unverified_pending = false;
+        const QuantizedFrameData* baseline = client.find_baseline(state, frame);
+        if (baseline != nullptr && !client.apply_frame_data(registry, settings, state, frame, true, *baseline)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void ClientPredictionRuntime::clear_unverified_records(ReplicationClient& client) noexcept {
+    if (!has_unverified_record_) {
+        return;
+    }
+    has_unverified_record_ = false;
+    for (std::uint32_t entity_index : client.entity_store_->active_entity_indices()) {
+        if (entity_index < client.entity_store_->entity_count()) {
+            client.entity_store_->state_unchecked(entity_index).prediction.unverified_pending = false;
+        }
+    }
+}
+
 bool ClientPredictionRuntime::run_frame(
     ReplicationClient& client,
     ashiato::Registry& registry,
@@ -389,7 +452,22 @@ bool ClientPredictionRuntime::apply_pending_rollback(
     }
     ++rollback_applied_count_;
     const SyncFrame begin_frame = pending_prediction_rollback_frame_;
-    const SyncFrame current_frame = has_predicted_frame_ ? last_predicted_frame_ : begin_frame;
+    SyncFrame current_frame = has_predicted_frame_ ? last_predicted_frame_ : begin_frame;
+    // A PREDICTION RUN PAST THE RING'S DEPTH IS NOT REPLAYED TO, BUT TO THE CLOCK. A clock re-anchored backwards (a host
+    // that cannot hold its tick rate makes every time sample land late) leaves `last_predicted_frame_` where it was, and
+    // catch-up and prefill carry it further: measured 120 to 1,260 frames past the records arriving, on a 128-frame ring, so
+    // no record found its frame and nothing was ever corrected. Replaying that whole span would be the same hundreds of
+    // frames on every packet. The clock is where this machine means to be: the replay ends there, and the frames past it
+    // are predicted again as the clock reaches them (should_run_prediction_frame).
+    const SyncFrame clock_frame = client.clock_.predicted_frame();
+    if (client.options_.prediction.recover_unverified_records && has_predicted_frame_ && current_frame > begin_frame &&
+        current_frame - begin_frame >= static_cast<SyncFrame>(predicted_frames_.capacity()) &&
+        clock_frame < current_frame) {
+        // Never short of a record the replay must lay over its entity (apply_unverified_records).
+        current_frame = std::max({begin_frame, clock_frame, has_unverified_record_ ? newest_unverified_frame_ : begin_frame});
+        last_predicted_frame_ = current_frame;
+        ++reanchored_rollback_count_;
+    }
     {
         ASHIATO_SYNC_PROFILE_SCOPE("AshiatoSync_ClientCollectResimulatedEntities");
         collect_resimulated_entities(client, rollback_entity_indices_scratch_);
@@ -444,6 +522,7 @@ bool ClientPredictionRuntime::apply_pending_rollback(
     has_pending_prediction_rollback_ = false;
     pending_prediction_rollback_frame_ = 0;
     client.entity_store_->clear_prediction_rollback_memberships();
+    clear_unverified_records(client);
     return true;
 }
 
@@ -656,6 +735,9 @@ bool ClientPredictionRuntime::run_resimulation_frame(
         client.cue_runtime_->drain_emitted_prediction(client, registry, settings, frame, true);
     }
     ++resimulated_frame_count_;
+    if (has_unverified_record_ && !apply_unverified_records(client, registry, settings, frame)) {
+        return false;
+    }
     {
         ASHIATO_SYNC_PROFILE_SCOPE("AshiatoSync_ClientQuantizeResimulated");
         if (!quantize_resimulated(client, registry, settings, frame, scope)) {

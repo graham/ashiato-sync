@@ -91,6 +91,10 @@ struct EntityState {
     struct Prediction {
         bool rollback_pending = false;
         SyncFrame rollback_frame = 0;
+        // A record the prediction ring could not compare (ClientPredictionRuntime::queue_unverified_rollback): the
+        // next replay lays it over the entity at its own frame, whatever frame the replay begins from.
+        bool unverified_pending = false;
+        SyncFrame unverified_frame = 0;
     } prediction;
 };
 

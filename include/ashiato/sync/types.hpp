@@ -205,6 +205,9 @@ enum class ReplicationClientMode {
 // Lets a consumer that must also build against an older revision ask for
 // ReplicationRollbackPolicy::PredictedOnly only where it exists.
 #define ASHIATO_SYNC_HAS_PREDICTED_ONLY_ROLLBACK 1
+// Likewise ReplicationClientPredictionOptions::recover_unverified_records and
+// ReplicationClient::prediction_recovery_stats.
+#define ASHIATO_SYNC_HAS_UNVERIFIED_RECORD_RECOVERY 1
 
 enum class ReplicationRollbackPolicy {
     // Reset every predicted entity to the rollback frame, re-apply snap and

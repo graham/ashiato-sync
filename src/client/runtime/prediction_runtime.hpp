@@ -115,6 +115,28 @@ public:
         SyncFrame frame);
     void refresh_pending_rollback_frame(ReplicationClient& client) noexcept;
     void queue_rollback(ReplicationClient& client, EntityState& state, SyncFrame frame);
+    // A record at `frame` for a predicted entity whose ring holds no predicted frame for it, though the prediction has run
+    // past it: newer than the entity's last record (`newest_record_frame`, a resend or a reordered packet is not), and the
+    // entity predicted before (its ring is not empty). Such a record is rolled back to (update_runtime.cpp).
+    bool unverified_authoritative_frame(
+        std::uint32_t entity_index,
+        SyncFrame frame,
+        SyncFrame newest_record_frame) const noexcept;
+    void queue_unverified_rollback(ReplicationClient& client, EntityState& state, SyncFrame frame);
+    // Lays each queued unverified record over its entity when the replay reaches its frame, and forgets them all once the
+    // rollback is done.
+    bool apply_unverified_records(
+        ReplicationClient& client,
+        ashiato::Registry& registry,
+        const SyncSettings& settings,
+        SyncFrame frame);
+    void clear_unverified_records(ReplicationClient& client) noexcept;
+    std::uint64_t unverified_rollback_count() const noexcept {
+        return unverified_rollback_count_;
+    }
+    std::uint64_t reanchored_rollback_count() const noexcept {
+        return reanchored_rollback_count_;
+    }
     bool run_frame(
         ReplicationClient& client,
         ashiato::Registry& registry,
@@ -219,6 +241,13 @@ private:
     std::uint64_t predicted_frame_run_count_ = 0;
     std::uint64_t rollback_queued_count_ = 0;
     std::uint64_t rollback_applied_count_ = 0;
+    // Rollbacks queued for a record the ring could not compare (unverified_authoritative_frame), and replays that ended
+    // at the clock rather than at a prediction run past the ring's depth (apply_pending_rollback).
+    std::uint64_t unverified_rollback_count_ = 0;
+    std::uint64_t reanchored_rollback_count_ = 0;
+    // Whether any entity holds an unverified record for the next replay, and the newest frame of one.
+    bool has_unverified_record_ = false;
+    SyncFrame newest_unverified_frame_ = 0;
     std::uint64_t resimulated_frame_count_ = 0;
     std::uint64_t prediction_seed_count_ = 0;
 };

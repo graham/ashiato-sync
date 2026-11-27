@@ -562,6 +562,13 @@ double ReplicationClient::estimated_server_frame() const noexcept {
     return clock_.estimated_server_frame();
 }
 
+ReplicationClient::PredictionRecoveryStats ReplicationClient::prediction_recovery_stats() const noexcept {
+    PredictionRecoveryStats out;
+    out.unverified_rollbacks = prediction_->unverified_rollback_count();
+    out.reanchored_rollbacks = prediction_->reanchored_rollback_count();
+    return out;
+}
+
 double ReplicationClient::continuous_prediction_frames_ahead() const noexcept {
     if (!has_received_server_update_) {
         return 0.0;

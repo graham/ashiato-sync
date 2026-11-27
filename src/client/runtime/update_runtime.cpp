@@ -1037,6 +1037,16 @@ bool ClientUpdateRuntime::apply_predicted_upsert(
     const bool has_prediction = client.prediction_->frames().contains(entity_index, frame);
     if (has_prediction && client.compare_predicted_frame(settings, state, frame, authoritative)) {
         client.prediction_->queue_rollback(client, state, frame);
+    } else if (!has_prediction && !first_authoritative && client.options_.prediction.recover_unverified_records &&
+               client.prediction_->unverified_authoritative_frame(
+                   entity_index, frame, state.replication.frame)) {
+        // A RECORD THE PREDICTION CANNOT BE COMPARED WITH: its frame is behind the newest predicted frame and missing from
+        // the ring (skipped by a forward clock re-anchor, or more than the ring's depth behind a prediction that ran
+        // ahead of the clock). Kept as the baseline and never applied, it was lost for good: a component the client
+        // never simulates (who sits in a vehicle) kept its old value until some other rollback happened to restore a
+        // frame this entity had a record for. Rolled back to it instead, as a conflict is; the baseline recorded just
+        // below is what the rollback restores.
+        client.prediction_->queue_unverified_rollback(client, state, frame);
     }
 
     client.record_authoritative_present(

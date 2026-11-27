@@ -207,6 +207,12 @@ struct ReplicationClientPredictionOptions {
     float auto_predicted_time_dilation_min = 0.95f;
     float auto_predicted_time_dilation_max = 1.10f;
     float auto_predicted_time_dilation_gain = 0.05f;
+    // A record for a predicted entity whose frame the prediction ran past but no longer holds (a forward clock re-anchor,
+    // or a prediction run ahead of the clock past the ring's depth) is rolled back to, and a replay that would run past
+    // the ring's depth ends at the clock. False keeps the old behaviour: such a record is kept as the baseline and never
+    // applied, so a component the client never simulates keeps its old value. For a consumer's planted fault.
+    // ASHIATO_SYNC_HAS_UNVERIFIED_RECORD_RECOVERY says this field exists.
+    bool recover_unverified_records = true;
 };
 
 struct ReplicationClientRollbackPreparedEvent {
@@ -554,6 +560,13 @@ public:
     ObservabilityStats observability_stats() const noexcept {
         return observability_stats_;
     }
+    // What ReplicationClientPredictionOptions::recover_unverified_records has done: rollbacks queued for a record the
+    // prediction ring could not compare, and replays ended at the clock instead of a prediction run past the ring.
+    struct PredictionRecoveryStats {
+        std::uint64_t unverified_rollbacks = 0;
+        std::uint64_t reanchored_rollbacks = 0;
+    };
+    PredictionRecoveryStats prediction_recovery_stats() const noexcept;
 #ifdef ASHIATO_SYNC_ENABLE_INTERPOLATION_DIAGNOSTICS
     const ReplicationClientInterpolationDiagnostics& interpolation_diagnostics() const noexcept {
         return interpolation_diagnostics_;

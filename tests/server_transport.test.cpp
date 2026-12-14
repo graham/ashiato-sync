@@ -979,6 +979,106 @@ TEST_CASE("a sent full record retires older baselines and their delayed ACKs") {
     REQUIRE(update.entities[0].baseline_frame == recovery_frame);
 }
 
+TEST_CASE("an unchanged entity leaves the dirty queue when an earlier send is acked") {
+    // The round trip is two ticks: the ack of each send arrives after the entity was sent again.
+    ashiato::Registry registry;
+    const ashiato::sync::SyncArchetypeId archetype = define_networked_position_archetype(registry);
+    const ashiato::Entity entity = registry.create();
+    REQUIRE(registry.add<NetworkedPosition>(entity, NetworkedPosition{1.0f, 2.0f}) != nullptr);
+    REQUIRE(start_sync(registry, entity, archetype));
+
+    std::vector<ashiato::BitBuffer> packets;
+    ashiato::sync::ReplicationServerOptions options;
+    options.transport = [&](ashiato::sync::ClientId, const ashiato::BitBuffer& packet) {
+        packets.push_back(packet);
+    };
+    ashiato::sync::ReplicationServer server(registry, options);
+    REQUIRE(server.add_client(1));
+
+    std::vector<ashiato::sync::SyncFrame> sent;
+    const auto tick = [&]() {
+        packets.clear();
+        run_server_tick(server, registry);
+        std::size_t records = 0;
+        for (const ashiato::BitBuffer& packet : packets) {
+            const ServerUpdatePacket update = read_server_update(packet);
+            records += update.entities.size();
+            if (!update.entities.empty()) {
+                sent.push_back(update.frame);
+            }
+        }
+        return records;
+    };
+
+    REQUIRE(tick() == 1U);
+    REQUIRE(tick() == 1U);  // the first send is not acked yet
+    REQUIRE(server.acknowledge_entity(1, entity, sent[0]));
+    REQUIRE(tick() == 0U);  // the ack of the first send covers the unchanged entity
+    REQUIRE(server.acknowledge_entity(1, entity, sent[1]));
+    for (int quiet = 0; quiet < 10; ++quiet) {
+        REQUIRE(tick() == 0U);
+    }
+
+    registry.write<NetworkedPosition>(entity) = NetworkedPosition{3.0f, 2.0f};
+    REQUIRE(tick() == 1U);  // a change after it went quiet is sent
+    REQUIRE(tick() == 1U);
+    REQUIRE(server.acknowledge_entity(1, entity, sent[sent.size() - 2U]));
+    REQUIRE(tick() == 0U);
+}
+
+TEST_CASE("a masked entity stays queued until a send at its latest frame is acked") {
+    // A record without every component leaves the client short, and the decider that reopens
+    // the mask is only asked while the entity is queued: it is resent until an up-to-date ack.
+    ashiato::Registry registry;
+    const ashiato::Entity health_component = ashiato::sync::register_sync_component<Health>(registry, "Health");
+    const ashiato::Entity position_component =
+        ashiato::sync::register_sync_component<NetworkedPosition>(registry, "NetworkedPosition");
+    const ashiato::sync::SyncArchetypeId archetype = ashiato::sync::define_archetype(
+        registry,
+        "MaskedActor",
+        {{health_component, ashiato::sync::ReplicationAudience::All},
+         {position_component, ashiato::sync::ReplicationAudience::All}});
+    const ashiato::Entity entity = registry.create();
+    REQUIRE(registry.add<Health>(entity, Health{75}) != nullptr);
+    REQUIRE(registry.add<NetworkedPosition>(entity, NetworkedPosition{1.0f, 0.0f}) != nullptr);
+    REQUIRE(start_sync(registry, entity, archetype));
+
+    std::vector<ashiato::BitBuffer> packets;
+    ashiato::sync::ReplicationServerOptions options;
+    options.entity_replication_decider = [](ashiato::sync::ClientId, ashiato::sync::EntityReplicationDecisionContext) {
+        ashiato::sync::EntityReplicationDecision decision;
+        decision.component_mask = std::uint64_t{1} << 0U;
+        return decision;
+    };
+    options.transport = [&](ashiato::sync::ClientId, const ashiato::BitBuffer& packet) {
+        packets.push_back(packet);
+    };
+    ashiato::sync::ReplicationServer server(registry, options);
+    REQUIRE(server.add_client(1));
+
+    std::vector<ashiato::sync::SyncFrame> sent;
+    const auto tick = [&]() {
+        packets.clear();
+        run_server_tick(server, registry);
+        std::size_t records = 0;
+        for (const ashiato::BitBuffer& packet : packets) {
+            const ServerUpdatePacket update = read_server_update(packet, 3U, sizeof(Health) * 8U);
+            records += update.entities.size();
+            if (!update.entities.empty()) {
+                sent.push_back(update.frame);
+            }
+        }
+        return records;
+    };
+
+    REQUIRE(tick() == 1U);
+    REQUIRE(tick() == 1U);
+    REQUIRE(server.acknowledge_entity(1, entity, sent[0]));
+    REQUIRE(tick() == 1U);  // one send behind: still queued, as before the quiet-resend fix
+    REQUIRE(server.acknowledge_entity(1, entity, sent.back()));
+    REQUIRE(tick() == 0U);
+}
+
 TEST_CASE("replication server applies sphere priorities and component LOD masks") {
     ashiato::Registry registry;
     const ashiato::Entity health_component = ashiato::sync::register_sync_component<Health>(registry, "Health");

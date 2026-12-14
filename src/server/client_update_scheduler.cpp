@@ -350,7 +350,18 @@ ReplicationServer::ReplicationSendResult server_detail::ServerClientReplicator::
         ++packet_entities;
         if (slot < replication.dirty_queue.entries.size()) {
             ClientDirtyQueue::Entry& entry = replication.dirty_queue.entries[slot];
-            entry.dirty_frame = replication_server.frame();
+            // A record with every component in it carries the entity's whole state as of its last
+            // change (dirty_frame, which mark_dirty sets), so an ack of this send or of any later
+            // one is enough to leave the queue: dirty_frame stays at the change. Stamping the send
+            // frame here put every ack one send behind whenever the round trip was a tick or more,
+            // and a still entity re-sent an all-unchanged record every tick for ever (cockpit lane
+            // sync-quiet-resend: 16 such records a tick, 405 B/s a jet held on a carrier deck).
+            // A record with a component masked out leaves the client short of that component, and
+            // the decider that would reopen it is asked only while the entity is queued, so it
+            // keeps the send frame and is resent as before.
+            if (candidate.component_mask != std::numeric_limits<std::uint64_t>::max()) {
+                entry.dirty_frame = replication_server.frame();
+            }
             entry.priority_accumulator = 0.0f;
         }
         ClientEntityState& entity_state = replication.entities.at(slot);

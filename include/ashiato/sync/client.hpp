@@ -213,6 +213,13 @@ struct ReplicationClientPredictionOptions {
     // applied, so a component the client never simulates keeps its old value. For a consumer's planted fault.
     // ASHIATO_SYNC_HAS_UNVERIFIED_RECORD_RECOVERY says this field exists.
     bool recover_unverified_records = true;
+    // A rollback queued while the clock stands behind the newest predicted frame (a clock re-anchored backwards) is applied
+    // in that tick and its replay ends at the clock, instead of waiting until the clock passes the old prediction: no frame
+    // is predicted while the clock is behind it, and a rollback runs only at the start of a predicted frame, so a record
+    // (a seat change in a craft this machine flies) waited as long as the clock took to climb back, seconds behind a host
+    // that could not hold its tick rate. False keeps the old wait. For a consumer's planted fault.
+    // ASHIATO_SYNC_HAS_PENDING_ROLLBACK_REWIND says this field exists.
+    bool rewind_pending_rollback_to_clock = true;
 };
 
 struct ReplicationClientRollbackPreparedEvent {
@@ -574,6 +581,9 @@ public:
     struct PredictionRecoveryStats {
         std::uint64_t unverified_rollbacks = 0;
         std::uint64_t reanchored_rollbacks = 0;
+        // Rollbacks applied while the clock stood behind the prediction, their replay ended at the clock
+        // (rewind_pending_rollback_to_clock).
+        std::uint64_t rewound_rollbacks = 0;
     };
     PredictionRecoveryStats prediction_recovery_stats() const noexcept;
 #ifdef ASHIATO_SYNC_ENABLE_INTERPOLATION_DIAGNOSTICS

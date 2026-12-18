@@ -208,6 +208,9 @@ enum class ReplicationClientMode {
 // Likewise ReplicationClientPredictionOptions::recover_unverified_records and
 // ReplicationClient::prediction_recovery_stats.
 #define ASHIATO_SYNC_HAS_UNVERIFIED_RECORD_RECOVERY 1
+// Likewise ReplicationClientPredictionOptions::rewind_pending_rollback_to_clock and
+// PredictionRecoveryStats::rewound_rollbacks.
+#define ASHIATO_SYNC_HAS_PENDING_ROLLBACK_REWIND 1
 
 enum class ReplicationRollbackPolicy {
     // Reset every predicted entity to the rollback frame, re-apply snap and

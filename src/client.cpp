@@ -566,6 +566,7 @@ ReplicationClient::PredictionRecoveryStats ReplicationClient::prediction_recover
     PredictionRecoveryStats out;
     out.unverified_rollbacks = prediction_->unverified_rollback_count();
     out.reanchored_rollbacks = prediction_->reanchored_rollback_count();
+    out.rewound_rollbacks = prediction_->rewound_rollback_count();
     return out;
 }
 
@@ -648,6 +649,13 @@ bool ReplicationClient::tick(
             registry,
             frame_range_count(current_frame_numbers.predicted),
             prediction_options)) {
+        return false;
+    }
+    // A ROLLBACK QUEUED WHILE THE CLOCK STANDS BEHIND THE PREDICTION is applied now, its replay ended at the clock: no frame
+    // ran this tick to apply it (rewind_pending_rollback_to_clock).
+    if (options_.prediction.rewind_pending_rollback_to_clock &&
+        prediction_->rollback_waits_behind_the_clock(clock_.predicted_frame()) &&
+        !prediction_->apply_pending_rollback(*this, registry, prediction_options)) {
         return false;
     }
 

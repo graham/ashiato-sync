@@ -467,6 +467,16 @@ bool ClientPredictionRuntime::apply_pending_rollback(
         current_frame = std::max({begin_frame, clock_frame, has_unverified_record_ ? newest_unverified_frame_ : begin_frame});
         last_predicted_frame_ = current_frame;
         ++reanchored_rollback_count_;
+    } else if (client.options_.prediction.rewind_pending_rollback_to_clock && has_predicted_frame_ &&
+               clock_frame < current_frame) {
+        // A ROLLBACK APPLIED WHILE THE CLOCK STANDS BEHIND THE PREDICTION (ReplicationClient::tick, the tick no frame ran in)
+        // replays to the clock, as the case above does past the ring's depth. A frame's own rollback never comes here: a
+        // predicted frame runs only past `last_predicted_frame_`, so the clock is at or past it. MEASURED (cockpit voice_peers,
+        // host held at 30 Hz of its 60 Hz ticks, load 8 to 19): the joiners' clocks swung 60 to 680 frames back and forth,
+        // and a craft's own pilot read a seat change never in 5 s in 3 runs of 5, his rollback for it queued and not applied.
+        current_frame = std::max({begin_frame, clock_frame, has_unverified_record_ ? newest_unverified_frame_ : begin_frame});
+        last_predicted_frame_ = current_frame;
+        ++rewound_rollback_count_;
     }
     {
         ASHIATO_SYNC_PROFILE_SCOPE("AshiatoSync_ClientCollectResimulatedEntities");

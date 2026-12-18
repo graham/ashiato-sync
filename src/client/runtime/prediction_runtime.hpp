@@ -51,6 +51,12 @@ public:
         return has_predicted_frame_ && frame > last_predicted_frame_;
     }
 
+    // A ROLLBACK IS QUEUED AND THE CLOCK STANDS BEHIND THE NEWEST PREDICTED FRAME, so no frame will run to apply it until
+    // the clock passes that frame again (ReplicationClientPredictionOptions::rewind_pending_rollback_to_clock).
+    bool rollback_waits_behind_the_clock(SyncFrame clock_frame) const noexcept {
+        return has_pending_prediction_rollback_ && has_predicted_frame_ && clock_frame < last_predicted_frame_;
+    }
+
     SyncFrame active_snap_lead() const noexcept {
         return active_prediction_snap_lead_frames_;
     }
@@ -136,6 +142,9 @@ public:
     }
     std::uint64_t reanchored_rollback_count() const noexcept {
         return reanchored_rollback_count_;
+    }
+    std::uint64_t rewound_rollback_count() const noexcept {
+        return rewound_rollback_count_;
     }
     bool run_frame(
         ReplicationClient& client,
@@ -245,6 +254,8 @@ private:
     // at the clock rather than at a prediction run past the ring's depth (apply_pending_rollback).
     std::uint64_t unverified_rollback_count_ = 0;
     std::uint64_t reanchored_rollback_count_ = 0;
+    // Rollbacks applied while the clock stood behind the prediction, the replay ended at the clock (apply_pending_rollback).
+    std::uint64_t rewound_rollback_count_ = 0;
     // Whether any entity holds an unverified record for the next replay, and the newest frame of one.
     bool has_unverified_record_ = false;
     SyncFrame newest_unverified_frame_ = 0;

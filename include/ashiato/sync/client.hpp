@@ -560,6 +560,15 @@ public:
     ObservabilityStats observability_stats() const noexcept {
         return observability_stats_;
     }
+    // WHY THE LAST SERVER UPDATE THIS CLIENT REFUSED WAS REFUSED (the apply's failure reason, "" for none yet), and that
+    // update's server frame. server_packet_warnings counts them; without a reason a count cannot tell a decode fault from
+    // a stale record.
+    const std::string& last_refused_update_reason() const noexcept {
+        return last_refused_update_reason_;
+    }
+    SyncFrame last_refused_update_frame() const noexcept {
+        return last_refused_update_frame_;
+    }
     // What ReplicationClientPredictionOptions::recover_unverified_records has done: rollbacks queued for a record the
     // prediction ring could not compare, and replays ended at the clock instead of a prediction run past the ring.
     struct PredictionRecoveryStats {
@@ -866,6 +875,8 @@ private:
     std::unique_ptr<client_detail::ClientInputBuffer> input_;
     std::shared_ptr<spdlog::logger> logger_;
     ObservabilityStats observability_stats_;
+    std::string last_refused_update_reason_;
+    SyncFrame last_refused_update_frame_ = 0;
     std::unordered_map<std::uint8_t, std::uint32_t> warning_logs_by_message_;
     SyncFrame last_server_update_frame_ = 0;
     bool has_received_server_update_ = false;

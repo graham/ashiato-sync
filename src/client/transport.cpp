@@ -278,6 +278,8 @@ bool ReplicationClient::receive_entity_update(
 #endif
 
     if (!applied) {
+        last_refused_update_reason_ = update_runtime_->last_apply_failure_reason();
+        last_refused_update_frame_ = frame;
         return false;
     }
 

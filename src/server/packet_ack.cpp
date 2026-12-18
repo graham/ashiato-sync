@@ -105,6 +105,19 @@ std::uint32_t server_detail::ServerClientReplicator::AckTracker::allocate_packet
     ReplicationServer& server,
     ServerClientReplicator& client) {
     const std::size_t max_pending = server.options().protocol.max_pending_packet_acks_per_client;
+    if (server.options().reuse_held_packet_ids) {
+        // THE PLANTED FAULT (ReplicationServerOptions::reuse_held_packet_ids): the next id in turn, and the packet that held it is
+        // forgotten, so a late ACK for that packet is credited to this one.
+        const ServerPacketIdAllocator allocator(max_pending);
+        const std::uint32_t reused = allocator.allocate(next_packet_id);
+        pending_packet_acks.erase(
+            std::remove_if(
+                pending_packet_acks.begin(),
+                pending_packet_acks.end(),
+                [reused](const PendingPacketAck& pending) { return pending.packet_id == reused; }),
+            pending_packet_acks.end());
+        return reused;
+    }
     std::uint32_t packet_id = server_detail::allocate_free_packet_id(next_packet_id, pending_packet_acks, max_pending);
     if (packet_id == 0U) {
         // Every id is held (a client this far behind is starved or cut off): free what has expired, then try once more.

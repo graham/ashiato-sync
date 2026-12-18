@@ -211,6 +211,8 @@ enum class ReplicationClientMode {
 // Likewise ReplicationClientPredictionOptions::rewind_pending_rollback_to_clock and
 // PredictionRecoveryStats::rewound_rollbacks.
 #define ASHIATO_SYNC_HAS_PENDING_ROLLBACK_REWIND 1
+// Likewise ReplicationServerOptions::packet_ack_lifetime_frames, baseline_recovery_frames and reuse_held_packet_ids.
+#define ASHIATO_SYNC_HAS_HELD_PACKET_IDS 1
 
 enum class ReplicationRollbackPolicy {
     // Reset every predicted entity to the rollback frame, re-apply snap and
@@ -899,6 +901,11 @@ struct ReplicationServerOptions {
     // that entity until one is acknowledged (one round trip on a client that is applying updates). Longer than the 129-frame ACK
     // blackouts a healthy client must ride out on deltas. 0 disables.
     SyncFrame baseline_recovery_frames = 180;
+    // FOR A CONSUMER'S PLANTED FAULT ONLY: hand out the next id in turn even while a pending packet holds it, forgetting that
+    // packet, as before packet_ack_lifetime_frames (a late ACK for it is credited to the new packet). With
+    // baseline_recovery_frames 0 it puts back the frozen stream of a client that fell an id cycle behind.
+    // ASHIATO_SYNC_HAS_HELD_PACKET_IDS says this field exists.
+    bool reuse_held_packet_ids = false;
     ConnectHandlerFn connect_handler;
     TransportFn transport;
     ServerConnectionEventFn connection_event_handler;
